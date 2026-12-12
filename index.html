@@ -49,7 +49,7 @@
   <h1>不義</h1>
   <h2>第一章　尋姐</h2>
   <p>姐姐在這所學校失蹤，已經四十九天。</p>
-  <p>學校早就廢了。你還是回來了。</p>
+  <p>學校前一個月突然無預警收掉。你還是回來了。</p>
   <p>找人，先找她留下的東西。</p>
   <button id="startBtn">開　始</button>
   <p class="ctrl">WASD／方向鍵移動　E 或空白鍵互動　手機：按住拖曳</p>
@@ -103,8 +103,23 @@ var player = { x: 20.5*T, y: 16.5*T, r: 12, speed: 145 };
 var cluesMain = 0, noteTaken = false;
 var tension = 0.12, presence = 0;
 var flick = 1, flickUntil = 0;
-var blackout = 0, blackoutOn = false;
-var finaleT = 0, appa = null, ended = false;
+var blackout = 0, ended = false;
+var gateOpen = false, gateT = 0, gateRev = false, revealPending = false, revealDone = false, lampOff = 0;
+var lampLit = [], lampsBreak = [];
+/* 走廊七個燈座：一開始只隨機亮三盞，加上鐵門那盞，共四盞 */
+function initLamps(){
+  lampLit = [false,false,false,false,false,false,false];
+  lampsBreak = [];
+  var pool = [0,1,2,3,4,5];
+  for(var i=pool.length-1;i>0;i--){
+    var j = Math.floor(Math.random()*(i+1));
+    var tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
+  }
+  for(var k=0;k<3;k++){ lampLit[pool[k]] = true; lampsBreak.push(pool[k]); }
+  lampLit[6] = true;   /* 鐵門盡頭那一盞一定亮著，而且不會碎 */
+  lampOff = 0;
+}
+initLamps();
 var visitedA = false, boomDone = false, hintRoomB = false;
 var glimpseUntil = 0, glimpseSide = 0;
 var time = 0, lastTs = 0;
@@ -260,8 +275,7 @@ function boom(){
   o.connect(g); g.connect(master);
   o.start(t); o.stop(t+1.3);
 }
-function stinger(){
-  if(!AC) return;
+function stinger(){  if(!AC) return;
   var t=AC.currentTime;
   var fr=[178,182.5,187,89];
   for(var i=0;i<fr.length;i++){
@@ -283,6 +297,29 @@ function stinger(){
     s.start(t); s.stop(t+1);
   }
   boom();
+}
+/* 燈泡爆裂：短、乾、沒有旋律 */
+function glassCrack(k){
+  if(!AC) return;
+  var t=AC.currentTime, amp=0.13*(k||1);
+  if(window._noise){
+    var s=AC.createBufferSource(); s.buffer=window._noise;
+    var f=AC.createBiquadFilter(); f.type="bandpass"; f.frequency.value=2600; f.Q.value=0.9;
+    var g=AC.createGain();
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(amp, t+0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t+0.22);
+    s.connect(f); f.connect(g); g.connect(master);
+    s.start(t); s.stop(t+0.26);
+  }
+  var o=AC.createOscillator(), g2=AC.createGain();
+  o.type="triangle"; o.frequency.setValueAtTime(3100,t);
+  o.frequency.exponentialRampToValueAtTime(1750, t+0.12);
+  g2.gain.setValueAtTime(0.0001,t);
+  g2.gain.exponentialRampToValueAtTime(amp*0.5, t+0.006);
+  g2.gain.exponentialRampToValueAtTime(0.0001, t+0.16);
+  o.connect(g2); g2.connect(master);
+  o.start(t); o.stop(t+0.2);
 }
 
 /* ============ 輸入 ============ */
@@ -383,7 +420,7 @@ function startGame(){
   initAudio();
 }
 function resetGame(){
-  ended=false; blackout=0; blackoutOn=false; finaleT=0; appa=null;
+  ended=false; blackout=0; gateOpen=false; gateT=0; gateRev=false; revealPending=false; revealDone=false; initLamps();
   cluesMain=0; noteTaken=false; visitedA=false; boomDone=false; hintRoomB=false;
   tension=0.12; presence=0; flick=1; flickUntil=0; glimpseUntil=0;
   player.x=20.5*T; player.y=16.5*T;
@@ -400,7 +437,20 @@ function resetGame(){
 function doInteract(){
   if(state!=="play") return;
   var it=nearestItem();
-  if(!it || it.taken) return;
+  if(!it) return;
+  /* 收齊三條線索之後，鐵門變成最後一個互動點 */
+  if(it.id==="gate" && gateOpen){
+    if(gateRev) return;
+    gateRev=true;
+    panelOpen=true; revealPending=true;
+    elPT.textContent="走廊盡頭・鐵門";
+    elPX.textContent="三張紙，同一個名字。\n黑板上的事，是四十年前的。\n約好一起走，他沒有跳，只有她跳了。\n土丘上的草，四十年沒長出來。\n協尋單上，被水漬暈開的，是姊姊的名字。\n\n門上的紅線，是從裡面綁的。";
+    elPanel.hidden=false;
+    elBtn.hidden=true;
+    elHint.textContent="紅線鬆了。";
+    return;
+  }
+  if(it.taken) return;
   it.taken=true;
   notebook.push({title:it.title, text:it.text});
   if(state==="play" && notebook.length>0) elNbBtn.hidden=false;
@@ -413,8 +463,11 @@ function doInteract(){
     cluesMain++;
     elCount.textContent="線索 "+cluesMain+" / 3";
     if(cluesMain>=3 && !boomDone){
-      boomDone=true;
-      setTimeout(function(){ boom(); flickEvent(1.1); elHint.textContent="走廊的盡頭，燈在閃。"; }, 900);
+      boomDone=true; gateOpen=true; gateT=time; lampOff=0;
+      setTimeout(function(){
+        boom(); flickEvent(1.1);
+        elHint.textContent="三條線索拼在一起了。往走廊盡頭走，那裡還亮著一盞燈。";
+      }, 900);
     }
   }
   if(it.id==="desk"){
@@ -422,7 +475,10 @@ function doInteract(){
     elHint.textContent="姐姐的殘片……她長得像那個男生。";
   }
 }
-function closePanel(){ panelOpen=false; elPanel.hidden=true; }
+function closePanel(){
+  panelOpen=false; elPanel.hidden=true;
+  if(revealPending){ revealPending=false; revealDone=true; }
+}
 function flickEvent(dur){ flickUntil=time+dur; }
 
 /* ============ 更新 ============ */
@@ -470,7 +526,7 @@ function update(dt){
   }
   /* 張力 */
   var dGate=Math.sqrt(Math.pow(32.5*T-player.x,2)+Math.pow(8.5*T-player.y,2));
-  tension = 0.12 + cluesMain*0.22 + presence*0.45 + (state==="finale"?0.9:0) + Math.max(0,(650-dGate)/650)*0.25;
+  tension = 0.12 + cluesMain*0.22 + presence*0.45 + Math.max(0,(650-dGate)/650)*0.25;
   tension = Math.min(tension, 1.5);
   /* 進入教室甲的第一次反應 */
   var pc=Math.floor(player.x/T), pr=Math.floor(player.y/T);
@@ -484,23 +540,25 @@ function update(dt){
     whisper(corpse.x); flickEvent(0.6);
     elHint.textContent="這間教室的空氣不一樣。往裡面走，越來越濃。";
   }
-  /* 收齊三條主線 → 回走廊觸發終幕 */
-  if(state==="play" && cluesMain>=3 && pr>=7 && pr<=9){
-    state="finale"; finaleT=0;
-    appa={ x:32.5*T, y:8.5*T };
-    stinger(); flickEvent(2.2);
+  /* 收齊三條主線：走廊的燈一盞一盞爆掉，鐵門那盞留著 */
+  if(gateOpen){
+    var shouldOff = time>=gateT+1.2 ? Math.min(lampsBreak.length, Math.floor((time-(gateT+1.2))/0.85)+1) : 0;
+    if(shouldOff>lampOff){
+      while(lampOff<shouldOff){
+        lampLit[lampsBreak[lampOff]]=false;
+        glassCrack(lampOff===0?1:0.55);
+        lampOff++;
+      }
+    }
   }
-  if(state==="finale"){
-    finaleT+=dt;
-    var adx=player.x-appa.x, ady=player.y-appa.y;
-    var ad=Math.sqrt(adx*adx+ady*ady)||1;
-    appa.x += adx/ad*52*dt;
-    appa.y += ady/ad*52*dt;
-    if((ad<80 || finaleT>6.5) && !blackoutOn){ blackoutOn=true; }
+  if(gateOpen && !revealDone){
+    var dGate2=Math.sqrt(Math.pow(32.5*T-player.x,2)+Math.pow(8.5*T-player.y,2));
+    if(dGate2<160) elHint.textContent="鐵門上的紅線，在等你。";
   }
-  if(blackoutOn){
-    blackout=Math.min(1, blackout+dt*1.1);
-    if(blackout>=1 && !ended){
+  /* 看過反轉之後，畫面慢慢收 */
+  if(revealDone && !ended){
+    blackout=Math.min(1, blackout+dt*0.28);
+    if(blackout>=1){
       ended=true; state="end";
       elEnd.hidden=false;
       elBtn.hidden=true; closePanel();
@@ -511,7 +569,7 @@ function update(dt){
   else flick += (1-flick)*Math.min(1, dt*8);
   /* HUD */
   var near=nearestItem();
-  if(state==="play" && near && !near.taken && !panelOpen && !nbOpen){ elBtn.hidden=false; }
+  if(state==="play" && near && (!near.taken || (near.id==="gate" && gateOpen && !gateRev)) && !panelOpen && !nbOpen && !revealDone){ elBtn.hidden=false; }
   else elBtn.hidden=true;
   if(notebook.length>0 && state==="play" && !nbOpen){ elNbBtn.hidden=false; }
   else elNbBtn.hidden=true;
@@ -607,24 +665,17 @@ function draw(){
   ctx.beginPath(); ctx.arc(player.x, player.y, 11, 0, 7); ctx.fill();
   ctx.fillStyle="#8f887a";
   ctx.beginPath(); ctx.arc(player.x, player.y, 5, 0, 7); ctx.fill();
-  /* 她 */
-  if(state==="finale" && appa){
-    drawApparition(appa.x, appa.y, 1);
-  }
   ctx.restore();
   /* 黑暗與視野 */
   var px=player.x-camX, py=player.y-camY;
   var lr=178*(1+0.03*Math.sin(time*2.1))*flick*(1-presence*0.22);
-  if(state==="finale") lr=128;
+  if(gateOpen) lr*=1.32;
   var g=ctx.createRadialGradient(px,py,lr*0.3, px,py,lr);
   g.addColorStop(0,"rgba(0,0,0,0)");
   g.addColorStop(0.62,"rgba(0,0,0,0.82)");
   g.addColorStop(1,"rgba(2,2,3,0.995)");
   ctx.fillStyle=g;
   ctx.fillRect(0,0,viewW,viewH);
-  if(state==="finale" && appa){
-    drawApparition(appa.x-camX, appa.y-camY, 0.45);
-  }
   /* 姐姐的存在感：視野邊緣的長髮殘影 */
   if(time<glimpseUntil && state==="play"){
     var side = glimpseSide;
@@ -643,6 +694,41 @@ function draw(){
   v2.addColorStop(0,"rgba(0,0,0,0)");
   v2.addColorStop(1,"rgba(0,0,0,"+(0.55+presence*0.25).toFixed(3)+")");
   ctx.fillStyle=v2; ctx.fillRect(0,0,viewW,viewH);
+  /* 走廊的燈：一開始就亮著，收齊三條線索後一盞一盞爆掉 */
+  ctx.save();
+  ctx.globalCompositeOperation="lighter";
+  for(var li=0;li<7;li++){
+    if(!lampLit[li]) continue;
+    var lx=(4+li*4)*T+24, ly=8.5*T;
+    var flickL=0.82+0.18*Math.sin(time*2.1+li*1.7);
+    var la=0.17*flickL;
+    var sx=lx-camX, sy=ly-camY;
+    var lg=ctx.createRadialGradient(sx,sy,4,sx,sy,125);
+    lg.addColorStop(0,"rgba(232,216,172,"+la.toFixed(3)+")");
+    lg.addColorStop(1,"rgba(0,0,0,0)");
+    ctx.fillStyle=lg; ctx.fillRect(sx-130,sy-130,260,260);
+  }
+  ctx.restore();
+  /* 收齊三條線索後：鐵門那盞是黑暗中唯一的方向 */
+  if(gateOpen){
+    ctx.save();
+    ctx.globalCompositeOperation="lighter";
+    var gx=32.5*T-camX, gy=8.5*T-camY;
+    var pulse=0.85+0.15*Math.sin(time*1.5);
+    var gg=ctx.createRadialGradient(gx,gy,8,gx,gy,300*pulse);
+    gg.addColorStop(0,"rgba(238,219,175,0.5)");
+    gg.addColorStop(0.4,"rgba(175,162,132,0.19)");
+    gg.addColorStop(1,"rgba(0,0,0,0)");
+    ctx.fillStyle=gg; ctx.fillRect(gx-320,gy-320,640,640);
+    ctx.restore();
+    /* 畫面邊緣的微光，指往鐵門那一側 */
+    if(gx>viewW*0.72){
+      var eg=ctx.createLinearGradient(viewW-160,0,viewW,0);
+      eg.addColorStop(0,"rgba(0,0,0,0)");
+      eg.addColorStop(1,"rgba(214,196,156,"+(0.16*pulse).toFixed(3)+")");
+      ctx.fillStyle=eg; ctx.fillRect(viewW-160,0,160,viewH);
+    }
+  }
   /* 觸控搖桿 */
   if(touchStart&&touchCur){
     ctx.strokeStyle="rgba(200,195,180,.25)"; ctx.lineWidth=2;
